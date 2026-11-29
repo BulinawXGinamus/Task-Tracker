@@ -1,8 +1,8 @@
 // =====================================================================
-// Task Tracker - backend (Version 1.0)
+// Task Tracker - backend (Version 2.0)
 // Node.js + Express + PostgreSQL.
 // This one file does two jobs:
-//   1. answers the /api/tasks requests
+//   1. answers the task API requests
 //   2. serves the built React files from client/dist
 // =====================================================================
 
@@ -54,17 +54,83 @@ const PORT = process.env.PORT || 3000;
 // Let Express read JSON bodies, so req.body works in POST requests.
 app.use(express.json());
 
+const corsOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+  : null;
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || '');
+  const isAllowedOrigin = corsOrigins ? corsOrigins.includes(origin) : isLocalOrigin;
+
+  if (origin && isAllowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
+
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+
+  next();
+});
+
 // ---------------------------------------------------------------------
 // 3. API routes
 // ---------------------------------------------------------------------
 
+const TASK_COLUMNS = 'id, title, completed, created_at';
+const taskPaths = ['/api/tasks', '/tasks'];
+const taskPathsWithId = ['/api/tasks/:id', '/tasks/:id'];
+
+function serializeTask(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    completed: Boolean(row.completed),
+    done: Boolean(row.completed),
+    created_at: row.created_at,
+  };
+}
+
+function parseId(value) {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function parseTitle(value) {
+  if (typeof value !== 'string') return null;
+  const title = value.trim();
+  return title.length > 0 && title.length <= 200 ? title : null;
+}
+
+function parseCompleted(body) {
+  if (typeof body?.completed === 'boolean') return body.completed;
+  if (typeof body?.done === 'boolean') return body.done;
+  return null;
+}
+
+app.get(['/health', '/api/health'], async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ status: 'ok', database: 'connected' });
+  } catch (err) {
+    console.error('Health check failed:', err.message);
+    res.status(503).json({ status: 'error', database: 'disconnected' });
+  }
+});
+
 // GET /api/tasks - return every task, oldest first.
-app.get('/api/tasks', async (req, res) => {
+app.get(taskPaths, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, title, created_at FROM tasks ORDER BY id ASC'
+      `SELECT ${TASK_COLUMNS} FROM tasks ORDER BY id ASC`
     );
-    res.json(result.rows);
+    res.json(result.rows.map(serializeTask));
   } catch (err) {
     // Log the real error for the developer, send a short message to the page.
     console.error('GET /api/tasks failed:', err.message);
@@ -73,32 +139,62 @@ app.get('/api/tasks', async (req, res) => {
 });
 
 // POST /api/tasks - add one task. Body: { "title": "Buy milk" }
-app.post('/api/tasks', async (req, res) => {
-  const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+app.post(taskPaths, async (req, res) => {
+  const title = parseTitle(req.body?.title);
 
   // Validate before touching the database.
   if (!title) {
-    return res.status(400).json({ error: 'Title is required' });
+    return res.status(400).json({ error: 'Title must be between 1 and 200 characters' });
   }
 
   try {
     // $1 is filled by the value in the array below. This prevents SQL injection.
     const result = await pool.query(
-      'INSERT INTO tasks (title) VALUES ($1) RETURNING id, title, created_at',
+      `INSERT INTO tasks (title) VALUES ($1) RETURNING ${TASK_COLUMNS}`,
       [title]
     );
-    res.status(201).json(result.rows[0]);
+    res.status(201).json(serializeTask(result.rows[0]));
   } catch (err) {
     console.error('POST /api/tasks failed:', err.message);
     res.status(500).json({ error: 'Could not add task' });
   }
 });
 
-// DELETE /api/tasks/:id - remove one task by id.
-app.delete('/api/tasks/:id', async (req, res) => {
-  const id = Number(req.params.id);
+// PATCH /api/tasks/:id - set the completed status of one task.
+app.patch(taskPathsWithId, async (req, res) => {
+  const id = parseId(req.params.id);
+  const completed = parseCompleted(req.body || {});
 
-  if (!Number.isInteger(id) || id < 1) {
+  if (!id) {
+    return res.status(400).json({ error: 'Invalid task id' });
+  }
+
+  if (completed === null) {
+    return res.status(400).json({ error: 'completed must be true or false' });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE tasks SET completed = $1 WHERE id = $2 RETURNING ${TASK_COLUMNS}`,
+      [completed, id]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Task not found' });
+    }
+
+    res.json(serializeTask(result.rows[0]));
+  } catch (err) {
+    console.error('PATCH /api/tasks/:id failed:', err.message);
+    res.status(500).json({ error: 'Could not update task' });
+  }
+});
+
+// DELETE /api/tasks/:id - remove one task by id.
+app.delete(taskPathsWithId, async (req, res) => {
+  const id = parseId(req.params.id);
+
+  if (!id) {
     return res.status(400).json({ error: 'Invalid task id' });
   }
 
@@ -146,15 +242,30 @@ async function start() {
       CREATE TABLE IF NOT EXISTS tasks (
         id SERIAL PRIMARY KEY,
         title TEXT NOT NULL,
+        completed BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
 
+    await pool.query(
+      'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed BOOLEAN NOT NULL DEFAULT FALSE'
+    );
+
+    const legacyDoneColumn = await pool.query(
+      "SELECT 1 FROM information_schema.columns WHERE table_name = 'tasks' AND column_name = 'done'"
+    );
+
+    if (legacyDoneColumn.rowCount > 0) {
+      await pool.query(
+        'UPDATE tasks SET completed = done WHERE done IS DISTINCT FROM completed'
+      );
+    }
+
     console.log('Connected to PostgreSQL; table "tasks" is ready.');
 
     // PORT is the port Render tells us to use. Locally it is 3000.
-    app.listen(PORT, () => {
-      console.log(`Task Tracker server running on http://localhost:${PORT}`);
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Task Tracker server listening on 0.0.0.0:${PORT}`);
     });
   } catch (err) {
     // A wrong DATABASE_URL or disabled SSL lands here.
