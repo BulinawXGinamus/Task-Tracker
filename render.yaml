@@ -1,3 +1,9 @@
+databases:
+  - name: task-tracker-db
+    databaseName: tasktracker
+    user: tasktracker
+    plan: free
+
 services:
   - type: web
     name: task-tracker
