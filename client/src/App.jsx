@@ -384,6 +384,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [musicOn, setMusicOn] = useState(true);
 
   const currentDate = useMemo(
     () =>
@@ -750,6 +751,36 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {musicOn && (
+        <iframe
+          title="background-music"
+          src="https://www.youtube.com/embed/6zPU9yPEujw?start=3&autoplay=1&loop=1&playlist=6zPU9yPEujw&mute=0&controls=0"
+          allow="autoplay; encrypted-media"
+          style={{ position: 'fixed', width: 1, height: 1, opacity: 0, pointerEvents: 'none', border: 0, bottom: 0, right: 0 }}
+        />
+      )}
+
+      <button
+        type="button"
+        onClick={() => setMusicOn((v) => !v)}
+        style={{
+          position: 'fixed',
+          bottom: 16,
+          right: 16,
+          zIndex: 9999,
+          padding: '8px 12px',
+          borderRadius: 999,
+          border: '1px solid rgba(255,255,255,0.2)',
+          background: 'rgba(15,23,42,0.8)',
+          color: '#fff',
+          cursor: 'pointer',
+          fontSize: 13,
+        }}
+        aria-label="Toggle background music"
+      >
+        {musicOn ? '🔊 Music On' : '🔇 Music Off'}
+      </button>
     </div>
   );
 }
