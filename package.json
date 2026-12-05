@@ -1,6 +1,6 @@
 {
   "name": "task-tracker",
-  "version": "1.0.0",
+  "version": "2.3.2",
   "private": true,
   "description": "A small full-stack task tracker (React + Express + PostgreSQL) for the Group 6 deployment demo.",
   "main": "server/index.js",
@@ -16,6 +16,6 @@
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "pg": "^8.13.1"
+    "pg": "^8.23.1"
   }
 }

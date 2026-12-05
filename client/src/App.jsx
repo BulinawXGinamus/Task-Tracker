@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import SettingsPanel from './SettingsPanel';
 
 const API_BASE = '/api/tasks';
 
@@ -101,6 +102,18 @@ const ICONS = {
       <path d="M5 5h14l2 7v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z" />
     </>
   ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 16 14" />
+    </>
+  ),
 };
 
 function Icon({ name, size = 18, className = '' }) {
@@ -128,6 +141,7 @@ const NAV_ITEMS = [
   { id: 'pending', label: 'Pending Tasks', icon: 'pending' },
   { id: 'completed', label: 'Completed Tasks', icon: 'completed' },
   { id: 'about', label: 'About', icon: 'about' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 const PAGE_TITLES = {
@@ -136,6 +150,7 @@ const PAGE_TITLES = {
   pending: 'Pending Tasks',
   completed: 'Completed Tasks',
   about: 'About',
+  settings: 'Settings',
 };
 
 const HEADINGS = {
@@ -179,6 +194,24 @@ function formatDate(value) {
     year: 'numeric',
   });
 }
+
+function formatDateTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+const REMINDER_LEAD_MINUTES = {
+  'at-time': 0,
+  '5min': 5,
+  '10min': 10,
+  '30min': 30,
+};
 
 async function apiRequest(url, options) {
   const response = await fetch(url, options);
@@ -263,6 +296,16 @@ function TaskRow({ task, busyId, onToggle, onDelete }) {
             <Icon name="calendar" size={14} />
             {formatDate(task.created_at)}
           </span>
+          {task.due_at && (
+            <span
+              className={`meta-item due ${
+                !task.completed && new Date(task.due_at).getTime() < Date.now() ? 'overdue' : ''
+              }`}
+            >
+              <Icon name="clock" size={14} />
+              Due {formatDateTime(task.due_at)}
+            </span>
+          )}
           <span className={`status-badge ${task.completed ? 'done' : 'pending'}`}>
             {task.completed ? 'Completed' : 'Pending'}
           </span>
@@ -348,7 +391,7 @@ function AboutPanel() {
         <span className="about-icon success">
           <Icon name="completed" size={22} />
         </span>
-        <h2 className="about-title">Version 2.0</h2>
+        <h2 className="about-title">Version 2.3.2</h2>
         <ul className="about-list">
           <li>Add, view, and delete tasks</li>
           <li>Mark tasks as done or undo them</li>
@@ -375,6 +418,7 @@ function AboutPanel() {
 export default function App() {
   const [tasks, setTasks] = useState([]);
   const [title, setTitle] = useState('');
+  const [dueAt, setDueAt] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [activeNav, setActiveNav] = useState('dashboard');
@@ -385,6 +429,140 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [musicOn, setMusicOn] = useState(false);
+
+
+  // --- Theme state (persisted in localStorage) ---
+  const [theme, setTheme] = useState(() => {
+    try {
+      const stored = localStorage.getItem('task-tracker-theme');
+      if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+    } catch (e) {}
+    return 'system';
+  });
+
+  // --- Reminder state ---
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [reminderLead, setReminderLead] = useState('at-time');
+  const [digestTime, setDigestTime] = useState('');
+  const [notificationPerm, setNotificationPerm] = useState('default');
+
+  // persist reminders prefs
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'task-tracker-reminders',
+        JSON.stringify({ enabled: remindersEnabled, lead: reminderLead, digest: digestTime })
+      );
+    } catch (e) {}
+  }, [remindersEnabled, reminderLead, digestTime]);
+
+  // apply theme to html element + persist + follow OS changes in system mode
+  useEffect(() => {
+    const html = document.documentElement;
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const resolved = theme === 'system' ? (mql.matches ? 'dark' : 'light') : theme;
+      html.setAttribute('data-theme', resolved);
+      html.style.colorScheme = resolved;
+    };
+    apply();
+    try {
+      localStorage.setItem('task-tracker-theme', theme);
+    } catch (e) {}
+    if (theme === 'system') {
+      mql.addEventListener('change', apply);
+      return () => mql.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [theme]);
+
+  // keep notification permission state in sync
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    setNotificationPerm(window.Notification.permission);
+    const onPerm = (event) => setNotificationPerm(event.detail);
+    window.addEventListener('task-tracker-notification-perm', onPerm);
+    return () => window.removeEventListener('task-tracker-notification-perm', onPerm);
+  }, []);
+
+  // --- Reminder scheduling ---
+  const notifiedRef = useRef(new Set());
+
+  // Restore which reminders have already fired so a reload does not repeat them.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('task-tracker-notified');
+      if (raw) notifiedRef.current = new Set(JSON.parse(raw));
+    } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    if (!remindersEnabled) return undefined;
+
+    function markNotified(key) {
+      notifiedRef.current.add(key);
+      try {
+        const recent = Array.from(notifiedRef.current).slice(-200);
+        localStorage.setItem('task-tracker-notified', JSON.stringify(recent));
+      } catch (e) {}
+    }
+
+    function notify(title, body) {
+      if (notificationPerm === 'granted' && 'Notification' in window) {
+        try {
+          new window.Notification(title, { body });
+          return;
+        } catch (e) {}
+      }
+      showNotice('info', `${title}: ${body}`);
+    }
+
+    function checkReminders() {
+      const now = Date.now();
+      const leadMs = (REMINDER_LEAD_MINUTES[reminderLead] ?? 0) * 60 * 1000;
+
+      tasks.forEach((task) => {
+        if (task.completed || !task.due_at) return;
+        const due = new Date(task.due_at).getTime();
+        if (Number.isNaN(due)) return;
+        const key = `${task.id}:${task.due_at}:${reminderLead}`;
+        if (now >= due - leadMs && now < due + 60 * 60 * 1000 && !notifiedRef.current.has(key)) {
+          markNotified(key);
+          notify('Task reminder', `"${task.title}" is due ${formatDateTime(task.due_at)}.`);
+        }
+      });
+
+      if (digestTime) {
+        const [hours, minutes] = digestTime.split(':').map(Number);
+        if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+          const nowDate = new Date();
+          const target = new Date(nowDate);
+          target.setHours(hours, minutes, 0, 0);
+          const dayKey = `digest:${nowDate.toDateString()}:${digestTime}`;
+          if (
+            nowDate >= target &&
+            nowDate - target < 60 * 60 * 1000 &&
+            !notifiedRef.current.has(dayKey)
+          ) {
+            markNotified(dayKey);
+            const pending = tasks.filter((task) => !task.completed).length;
+            notify(
+              'Daily task digest',
+              pending === 0
+                ? 'You have no pending tasks. Nice work!'
+                : `You have ${pending} pending task${pending === 1 ? '' : 's'}.`
+            );
+          }
+        }
+      }
+    }
+
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 30000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remindersEnabled, reminderLead, digestTime, notificationPerm, tasks]);
+
 
   const currentDate = useMemo(
     () =>
@@ -437,10 +615,14 @@ export default function App() {
       const created = await apiRequest(API_BASE, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: trimmed }),
+        body: JSON.stringify({
+          title: trimmed,
+          dueAt: dueAt ? new Date(dueAt).toISOString() : null,
+        }),
       });
       setTasks((current) => [...current, normalizeTask(created)]);
       setTitle('');
+      setDueAt('');
       setShowAddForm(false);
       showNotice('success', 'Task added successfully.');
     } catch (err) {
@@ -556,7 +738,7 @@ export default function App() {
 
         <div className="sidebar-footer">
           <span className="footer-badge">Group 6</span>
-          <span>Lesson 4 · v2.0</span>
+          <span>Lesson 4 · v2.3.2</span>
         </div>
       </aside>
 
@@ -593,6 +775,19 @@ export default function App() {
         <main className="content">
           {activeNav === 'about' ? (
             <AboutPanel />
+          ) : activeNav === 'settings' ? (
+            <SettingsPanel
+              theme={theme}
+              setTheme={setTheme}
+              remindersEnabled={remindersEnabled}
+              setRemindersEnabled={setRemindersEnabled}
+              reminderLead={reminderLead}
+              setReminderLead={setReminderLead}
+              digestTime={digestTime}
+              setDigestTime={setDigestTime}
+              notificationPerm={notificationPerm}
+              onClose={() => setActiveNav('dashboard')}
+            />
           ) : (
             <>
               <section className="page-heading">
@@ -626,6 +821,17 @@ export default function App() {
                       autoFocus
                     />
                   </label>
+                  <label className="add-due-wrap">
+                    <Icon name="calendar" size={16} />
+                    <input
+                      className="add-input add-due-input"
+                      type="datetime-local"
+                      value={dueAt}
+                      onChange={(event) => setDueAt(event.target.value)}
+                      aria-label="Due date and time (optional)"
+                      title="Due date and time (optional)"
+                    />
+                  </label>
                   <button type="submit" className="btn btn-primary" disabled={saving}>
                     {saving ? 'Adding…' : 'Add Task'}
                   </button>
@@ -635,6 +841,7 @@ export default function App() {
                     onClick={() => {
                       setShowAddForm(false);
                       setTitle('');
+                      setDueAt('');
                     }}
                   >
                     Cancel

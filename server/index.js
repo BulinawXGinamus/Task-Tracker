@@ -83,7 +83,7 @@ app.use((req, res, next) => {
 // 3. API routes
 // ---------------------------------------------------------------------
 
-const TASK_COLUMNS = 'id, title, completed, created_at';
+const TASK_COLUMNS = 'id, title, completed, created_at, due_at';
 const taskPaths = ['/api/tasks', '/tasks'];
 const taskPathsWithId = ['/api/tasks/:id', '/tasks/:id'];
 
@@ -94,6 +94,7 @@ function serializeTask(row) {
     completed: Boolean(row.completed),
     done: Boolean(row.completed),
     created_at: row.created_at,
+    due_at: row.due_at,
   };
 }
 
@@ -138,20 +139,30 @@ app.get(taskPaths, async (req, res) => {
   }
 });
 
-// POST /api/tasks - add one task. Body: { "title": "Buy milk" }
+// POST /api/tasks - add one task. Body: { "title": "Buy milk", "dueAt": "2024-12-31T23:59:00Z" }
 app.post(taskPaths, async (req, res) => {
   const title = parseTitle(req.body?.title);
+  let dueAt = null;
 
   // Validate before touching the database.
   if (!title) {
     return res.status(400).json({ error: 'Title must be between 1 and 200 characters' });
   }
 
+  if (req.body?.dueAt) {
+    const parsed = new Date(req.body.dueAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ error: 'Due date must be a valid date' });
+    }
+    dueAt = parsed;
+  }
+
   try {
     // $1 is filled by the value in the array below. This prevents SQL injection.
+    // $2 is the due_at value (may be null).
     const result = await pool.query(
-      `INSERT INTO tasks (title) VALUES ($1) RETURNING ${TASK_COLUMNS}`,
-      [title]
+      `INSERT INTO tasks (title, due_at) VALUES ($1, $2) RETURNING ${TASK_COLUMNS}`,
+      [title, dueAt]
     );
     res.status(201).json(serializeTask(result.rows[0]));
   } catch (err) {
@@ -249,6 +260,10 @@ async function start() {
 
     await pool.query(
       'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed BOOLEAN NOT NULL DEFAULT FALSE'
+    );
+
+    await pool.query(
+      'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ'
     );
 
     const legacyDoneColumn = await pool.query(
